@@ -1,4 +1,4 @@
-import json
+from src.mlops.registry import verified_manifest
 import time
 import joblib
 import torch
@@ -39,24 +39,7 @@ class RuntimeEnsembleDetector:
 
         directory = MODEL_DIR / machine
 
-        manifest = json.loads(
-
-            (directory / "training_manifest.json").read_text()
-        )
-
-        if manifest["config_sha256"] != sha256_file(
-            FROZEN_CONFIG
-        ):
-
-            raise RuntimeError("Model configuration mismatch")
-
-        for filename, digest in manifest["artifacts"].items():
-
-            if sha256_file(directory / filename) != digest:
-
-                raise RuntimeError(
-                    f"Artifact verification failed: {filename}"
-                )
+        verified_manifest(directory, machine, sha256_file(FROZEN_CONFIG))
 
         self.classical_preprocessor = joblib.load(
 

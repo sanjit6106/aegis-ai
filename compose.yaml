@@ -1,0 +1,37 @@
+name: aegis-local
+services:
+  api:
+    image: aegis-local:experimental
+    build: .
+    init: true
+    ports: ["127.0.0.1:8000:8000"]
+    stop_grace_period: 60s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=128m,mode=1777"]
+    mem_limit: 2g
+    environment:
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - state:/app/data/state
+      - reports:/app/reports
+      - type: bind
+        source: ./data/raw/smd
+        target: /app/data/raw/smd
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./models/anomaly_v2/heldout
+        target: /app/models/anomaly_v2/heldout
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./reports/anomaly_v2/heldout/final_results.json
+        target: /app/reports/anomaly_v2/heldout/final_results.json
+        read_only: true
+        bind: {create_host_path: false}
+volumes:
+  state:
+  reports:

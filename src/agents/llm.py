@@ -1,9 +1,17 @@
 import os
 
+import httpx
+
 from langchain_ollama import ChatOllama
+
+from src.reliability.config import (
+    ReliabilityConfig
+)
 
 
 def get_llm():
+
+    config = ReliabilityConfig.from_env()
 
     return ChatOllama(
         model=os.getenv(
@@ -16,5 +24,11 @@ def get_llm():
         ),
         temperature=0.1,
         num_ctx=8192,
-        num_predict=1024
+        num_predict=1024,
+        client_kwargs={
+            "timeout": httpx.Timeout(
+                config.request_timeout,
+                connect=10.0
+            )
+        }
     )

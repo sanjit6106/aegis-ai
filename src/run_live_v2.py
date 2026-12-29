@@ -1,4 +1,10 @@
+from src.reliability.events import LifecycleLog
+from src.reliability.shutdown import ShutdownController
 import argparse
+import os
+import re
+
+from src.persistence.investigation_store import InvestigationStore
 import json
 import time
 import uuid
@@ -22,16 +28,17 @@ from src.inference.incident_manager_v2 import (
 )
 
 from src.inference.event_store import EventStore
+from src.mlops.registry import register, release
+from src.mlops.monitor import monitor
+from src.streaming.kafka import Publisher, brokers, producer_for
 
 from src.investigation.evidence_pipeline_v2 import (
     IncidentEvidencePipelineV2
 )
 
-from src.investigation.worker import (
-    InvestigationWorker
-)
+from src.investigation.worker_v2 import InvestigationWorkerV2
 
-from src.agents.workflow import build_workflow
+from src.reliability.cancellable_executor import CancellableWorkflowExecutor
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,6 +77,10 @@ def main():
         default=1
     )
 
+    parser.add_argument(
+        "--resume-investigations", metavar="RUN_ID",
+        help="Recover expired claims and drain queued investigations for an existing run without replaying observations",
+    )
     args = parser.parse_args()
 
     if (
@@ -97,7 +108,20 @@ def main():
         len(observations)
     )
 
-    run_id = uuid.uuid4().hex[:8]
+    reserved = os.environ.pop("AEGIS_RESERVED_RUN_ID", None)
+    if reserved is not None and (args.resume_investigations or not re.fullmatch("[0-9a-f]{8}", reserved)):
+        parser.error("Invalid reserved replay")
+    run_id = args.resume_investigations or reserved or uuid.uuid4().hex[:8]
+    shutdown = ShutdownController()
+    durable_store = None
+    if args.max_investigations > 0:
+        durable_store = InvestigationStore()
+    if args.resume_investigations is not None:
+        if durable_store is None or not re.fullmatch("[0-9a-f]{8}", args.resume_investigations):
+            parser.error("Resume requires a valid run ID and enabled investigations")
+        ids = durable_store.incident_ids(run_id)
+        if not ids or any(durable_store.get(i)["machine"] != args.machine for i in ids):
+            parser.error("Unknown investigation run or machine mismatch")
 
     runtime_dir = (
         ROOT / "reports/runtime_v2" / run_id
@@ -108,6 +132,10 @@ def main():
         / "reports/investigations_v2"
         / run_id
     )
+
+    if reserved and (not (runtime_dir / "request.json").is_file()
+                     or (runtime_dir / "model_metadata.json").exists()):
+        parser.error("Replay directory is not reserved or was already used")
 
     runtime_dir.mkdir(
         parents=True,
@@ -147,19 +175,18 @@ def main():
             reference
         )
 
-        worker = InvestigationWorker(
-            pipeline=pipeline,
-            workflow=build_workflow(),
-            output_dir=investigation_dir,
-            max_queue_size=5,
-            max_attempts=2
-        )
-
     metadata = registry.metadata()
 
-    (runtime_dir / "model_metadata.json").write_text(
-        json.dumps(metadata, indent=4)
-    )
+    metadata_path = runtime_dir / "model_metadata.json"
+    if args.resume_investigations:
+        saved = json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+        release_id = saved.get("release_id")
+        if release_id and release_id != release(args.machine, registry)["release_id"]:
+            parser.error("Cannot resume with a different model release")
+    else:
+        release_id = register(ROOT, release(args.machine, registry))
+        metadata.update(machine=args.machine, release_id=release_id, human_approval_required=True)
+        metadata_path.write_text(json.dumps(metadata, indent=4))
 
     print("\n========== AEGIS AI V2 ==========")
 
@@ -175,7 +202,10 @@ def main():
 
     print("Automatic remediation: False")
 
-    print("Replay range:", args.start, end)
+    if args.resume_investigations:
+        print("Recovering expired claims and draining queued investigations")
+    else:
+        print("Replay range:", args.start, end)
 
     latencies = []
 
@@ -191,22 +221,46 @@ def main():
 
     status = "completed"
 
+    log = LifecycleLog(runtime_dir / "lifecycle.jsonl", run_id)
+    log.emit("resume_started" if args.resume_investigations else "replay_started")
+    address = brokers()
+    publisher = None
+    kafka_status = {"enabled": bool(address)}
     start_time = time.perf_counter()
 
     try:
+
+        if address:
+            try:
+                publisher = Publisher(runtime_dir, investigation_dir, producer_for(address)).start()
+            except Exception as error:
+                log.emit("publisher_unavailable", error=error)
+                kafka_status.update(drained=False, failures=1, published=0,
+                                    last_error=type(error).__name__)
+        if durable_store is not None:
+            worker = InvestigationWorkerV2(
+                pipeline=pipeline,
+                workflow=CancellableWorkflowExecutor(),
+                output_dir=investigation_dir,
+                max_queue_size=5,
+                shutdown_timeout=30.0,
+                store=durable_store, run_id=run_id,
+                lease_seconds=float(os.getenv("AEGIS_LEASE_SECONDS", "60")),
+                max_claims=int(os.getenv("AEGIS_MAX_CLAIMS", "3")),
+            )
 
         # Replay earlier observations to reconstruct
         # detector state before the selected range.
         # Historical labels are never used.
 
-        for step in range(args.start):
+        for step in range(0 if args.resume_investigations else args.start):
 
             engine.process(
                 step,
                 observations.iloc[step].to_numpy()
             )
 
-        for step in range(args.start, end):
+        for step in range(end if args.resume_investigations else args.start, end):
 
             result = engine.process(
                 step,
@@ -240,6 +294,7 @@ def main():
                     continue
 
                 incident = event["incident"]
+                log.emit("incident_opened", incident_id=incident["incident_id"])
 
                 print(
                     f"\nIncident opened: "
@@ -302,8 +357,9 @@ def main():
 
         print("\nReplay interrupted.")
 
-    except Exception:
+    except Exception as error:
 
+        log.emit("runtime_error", error=error)
         status = "failed"
 
         raise
@@ -314,11 +370,20 @@ def main():
             time.perf_counter() - start_time
         )
 
+        shutdown_result = shutdown.shutdown(
+            worker,
+            status
+        )
+
+        if shutdown_result["interrupted"] and status == "completed":
+
+            status = "interrupted"
+
+        if not shutdown_result["shutdown_successful"]:
+
+            status = "shutdown_incomplete"
+
         if worker is not None:
-
-            print("\nWaiting for investigations...")
-
-            worker.shutdown()
 
             worker_stats = worker.summary()
 
@@ -327,14 +392,23 @@ def main():
             worker_stats = {
                 "submitted": 0,
                 "completed": 0,
-                "failed": 0
+                "failed": 0,
+                "cancelled": 0,
+                "timed_out": 0,
+                "duplicates": 0,
+                "queue_full": 0,
+                "worker_state": "not_started",
+                "active_incident_id": None,
+                "pending_investigations": 0,
+                "thread_alive": False
             }
 
         summary = {
             "run_id": run_id,
             "machine": args.machine,
             "status": status,
-            "model_version": "2.0",
+            "model_version": metadata.get("model_version", "2.0"),
+            "release_id": release_id,
             "config_id": metadata["config_id"],
             "operating_mode": "experimental",
             "observations_processed": processed,
@@ -347,6 +421,7 @@ def main():
             "investigations_submitted": submitted,
             "investigations_skipped": skipped,
             "investigation_worker": worker_stats,
+            "shutdown": shutdown_result,
             "mean_inference_latency_ms": (
                 float(np.mean(latencies))
                 if latencies
@@ -363,12 +438,33 @@ def main():
             "total_duration_seconds": (
                 time.perf_counter() - start_time
             ),
+            "human_approval_required": True,
             "early_prediction_enabled": False,
             "deployment_approved": False,
             "automatic_remediation_allowed": False
         }
 
-        (runtime_dir / "live_summary.json").write_text(
+        summary_name = "live_summary.json"
+        if args.resume_investigations:
+            summary_name = f"resume_{uuid.uuid4().hex[:8]}.json"
+            summary["unresolved_claims"] = durable_store.active_count(run_id)
+            if summary["unresolved_claims"] and status == "completed":
+                summary["status"] = "claims_outstanding"
+        if not args.resume_investigations:
+            try:
+                if store.prediction_path.exists():
+                    with store.prediction_path.open() as lines:
+                        summary["monitoring"] = monitor((json.loads(line) for line in lines), metadata)
+                else:
+                    summary["monitoring"] = monitor([], metadata)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                log.emit("monitoring_failed", error=error)
+                summary["monitoring"] = {"signals": ["monitoring_unavailable"]}
+        log.emit("runtime_finished", status=summary["status"])
+        summary["log_write_failures"] = log.failures
+        summary["kafka"] = publisher.close() if publisher else kafka_status
+        summary["total_duration_seconds"] = time.perf_counter() - start_time
+        (runtime_dir / summary_name).write_text(
             json.dumps(
                 summary,
                 indent=4,

@@ -1,0 +1,13 @@
+**
+!src/
+!src/**/*.py
+!dashboard/
+!dashboard/package.json
+!dashboard/package-lock.json
+!dashboard/index.html
+!dashboard/src/
+!dashboard/src/**
+!deploy/
+!deploy/requirements.txt
+!demo/
+!demo/recording.json

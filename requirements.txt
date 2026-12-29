@@ -154,3 +154,15 @@ widgetsnbextension==4.0.16
 xgboost==3.2.0
 xxhash==4.1.0
 zstandard==0.26.0
+
+# Phase 13 local API
+annotated-doc==0.0.7
+click==8.5.1
+fastapi==0.170.2
+opentelemetry-api==1.46.2
+starlette==1.11.2
+uvicorn==0.58.0
+
+# Optional services, installed for local integrations
+psycopg[binary]==3.3.11
+confluent-kafka==2.16.2

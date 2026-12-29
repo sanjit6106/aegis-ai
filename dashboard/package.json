@@ -1,0 +1,23 @@
+{
+  "name": "aegis-dashboard",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "vite build --base=/dashboard/",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "playwright test",
+    "demo:verify": "playwright test --config demo.config.js"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "prettier": "^3.10.3",
+    "vite": "^8.4.6"
+  }
+}

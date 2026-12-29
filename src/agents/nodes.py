@@ -8,6 +8,14 @@ from langchain_core.messages import (
 )
 
 from src.agents.llm import get_llm
+from src.investigation.validation import CHECKS, render_report
+from src.persistence.investigation_store import SAFETY
+
+
+class ReportSelection(BaseModel):
+    checks: list[str] = Field(min_length=1, max_length=4)
+
+
 from src.agents.state import InvestigationState
 
 from src.agents.prompts import (
@@ -248,6 +256,7 @@ def critic_node(
         accepted = (
             decision.accepted
             and not decision.unsupported_claims
+            and not decision.missing_evidence
         )
 
         feedback = decision.model_dump()
@@ -339,6 +348,27 @@ def report_node(
         "[Report] Generating incident report"
     )
 
+    evidence = state["evidence"]
+    if evidence.get("schema_version") == "2.0":
+        # Free-form agent analyses remain internal. Only approved checks and
+        # measured values can appear in the V2 Markdown report.
+        try:
+            selector = get_llm().with_structured_output(ReportSelection, method="json_schema")
+            choice = selector.invoke([
+                SystemMessage(content="Select and order relevant read-only check IDs from the catalog."),
+                HumanMessage(content=json.dumps({
+                    "catalog": CHECKS, "recovery": state["recovery_plan"],
+                    "primary_hypothesis": evidence["primary_hypothesis"],
+                })),
+            ])
+            checks = choice.checks
+            report = render_report(evidence, state["evidence_accepted"], checks)
+        except (ValueError, AttributeError):
+            checks = ["history", "mapping"]
+            report = render_report(evidence, state["evidence_accepted"], checks)
+            logs.append("[Report] Using default read-only checks")
+        return {"final_report": report, "report_checks": checks, "execution_log": logs}
+
     result = invoke_agent(
         REPORT_PROMPT,
         {
@@ -383,7 +413,6 @@ def human_review_node(
 
     return {
         "status": status,
-        "human_approval_required": True,
-        "automatic_remediation_allowed": False,
+        **SAFETY,
         "execution_log": logs
     }

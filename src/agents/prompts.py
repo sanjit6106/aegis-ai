@@ -18,6 +18,26 @@ Mandatory rules:
 """
 
 
+BASE_RULES += """
+
+For ensemble V2 investigations:
+
+- Early incident prediction is disabled.
+- Never interpret anomaly scores as failure probabilities.
+- The ensemble detects abnormal observations,
+  not future hardware failures.
+- The model is experimental and failed nine
+  held-out acceptance criteria.
+- Metric names are anonymous identifiers.
+- Reconstruction and forecasting residuals
+  are supporting diagnostic evidence.
+- Hypothesis rankings are not proven root causes.
+- Do not claim that an incident is confirmed.
+- Recommend verification and human review.
+- Never execute recovery actions.
+
+"""
+
 SUPERVISOR_PROMPT = BASE_RULES + """
 You are the Supervisor Agent.
 
@@ -135,23 +155,4 @@ state that the investigation remains unresolved.
 
 Never claim a confirmed root cause unless
 the supplied evidence proves it.
-"""
-BASE_RULES += """
-
-For ensemble V2 investigations:
-
-- Early incident prediction is disabled.
-- Never interpret anomaly scores as failure probabilities.
-- The ensemble detects abnormal observations,
-  not future hardware failures.
-- The model is experimental and failed nine
-  held-out acceptance criteria.
-- Metric names are anonymous identifiers.
-- Reconstruction and forecasting residuals
-  are supporting diagnostic evidence.
-- Hypothesis rankings are not proven root causes.
-- Do not claim that an incident is confirmed.
-- Recommend verification and human review.
-- Never execute recovery actions.
-
 """

@@ -8,9 +8,6 @@ from src.anomaly_v2.frozen_config import (
     FROZEN_CONFIG
 )
 
-from src.anomaly_v2.runtime_detector import (
-    RuntimeEnsembleDetector
-)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -63,6 +60,8 @@ class ModelRegistryV2:
             raise ValueError(
                 f"Unsupported machine: {machine}"
             )
+
+        from src.anomaly_v2.runtime_detector import RuntimeEnsembleDetector
 
         # Each stream receives independent state.
         return RuntimeEnsembleDetector(machine)

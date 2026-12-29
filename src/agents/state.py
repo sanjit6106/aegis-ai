@@ -30,3 +30,8 @@ class InvestigationState(TypedDict, total=False):
     automatic_remediation_allowed: bool
 
     execution_log: list[str]
+
+
+    report_checks: list[str]
+    deployment_approved: bool
+    early_prediction_enabled: bool

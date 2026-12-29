@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from src.investigation.validation import validate_evidence
 
 from src.explainability.ensemble_explainer import (
     EnsembleExplainer
@@ -90,14 +90,13 @@ class IncidentEvidencePipelineV2:
             explanation
         )
 
-        return {
+        evidence = {
             "schema_version": "2.0",
             "incident_id": incident["incident_id"],
             "machine": incident["machine"],
             "time_step": step,
-            "generated_at": datetime.now(
-                timezone.utc
-            ).isoformat(),
+            "incident_created_at": incident.get("created_at"),
+            "early_prediction_enabled": False,
             "investigation_status": (
                 "hypothesis_generation"
             ),
@@ -140,3 +139,6 @@ class IncidentEvidencePipelineV2:
             "deployment_approved": False,
             "automatic_remediation_allowed": False
         }
+
+        validate_evidence(evidence, incident, prediction, history)
+        return evidence
