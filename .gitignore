@@ -1,0 +1,63 @@
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+
+# Datasets
+data/raw/*
+data/processed/*
+
+# Trained models
+*.pkl
+*.joblib
+*.pt
+
+# Jupyter
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+# Testing
+.pytest_cache/
+
+# Logs
+*.log
+# Environment and credentials
+.env
+.env.*
+!.env.example
+
+# Generated model artifacts
+models/
+
+# Generated evaluation and runtime reports
+reports/
+
+# Datasets
+data/raw/
+data/processed/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Model weights
+*.pt
+*.pth
+*.pkl
+*.joblib
+*.parquet
+*.onnx
+
